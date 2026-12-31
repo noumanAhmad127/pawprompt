@@ -1,0 +1,6 @@
+{
+  "id": "kibo",
+  "displayName": "Kibo",
+  "description": "A robot fox who delivers letters by comet.",
+  "spritesheetPath": "spritesheet.png"
+}

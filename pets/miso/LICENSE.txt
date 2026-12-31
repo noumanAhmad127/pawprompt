@@ -1,0 +1,2 @@
+Miso is an original character made for Pawprompt.
+The artwork is under the MIT license, like the rest of this repository. See LICENSE in its top folder.

@@ -41,6 +41,16 @@ Restart Claude Code. Then right-click the pet, choose **Hide**, and type `/pet` 
 
 Drag the pet to move it. Right-click it to choose another pet or hide it. `/pet` hides it or brings it back, and `/pet <name>` switches pets.
 
+## Choose a pet
+
+![Miso, Kibo and Moss](assets/pets.png)
+
+The purple cat is there from the start. Right-click it to switch, or type `/pet miso`, `/pet kibo` or `/pet moss`. `/pet cat` brings the cat back.
+
+- **Miso** is a cat who lives in a noodle bowl.
+- **Kibo** is a robot fox who delivers letters by comet.
+- **Moss** is a frog in a mushroom cap, with a firefly for company.
+
 ## Voice chat
 
 **Talk** opens a small box and starts Windows voice typing (Windows key + H) in it. Your words appear as you speak and are sent after a 2 second pause. Press Enter or **Send** to send sooner, or Esc to cancel. It needs an internet connection, and Windows may send your voice to Microsoft to recognize it.
