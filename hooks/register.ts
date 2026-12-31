@@ -14,8 +14,7 @@ let title = ''
 let folder = ''
 let link = '' // opens this session in the desktop app
 let active = 0 // when the person last spoke to it
-let answer = '' // the reply to something said to the pet, for it to read out
-let isSpoken = false // this turn answers something said to the pet
+let unsent = '' // why the last words said to the pet were not sent, for it to show
 let isHearing = false
 let detail = ''
 let at = 0
@@ -28,7 +27,7 @@ const save = ($: EngineInterface) => {
     .then(() => {
       const status =
         state === 'waiting' ? 'needs' : state === 'busy' ? 'running' : (outcome ?? 'idle')
-      return $.fs.write(file, JSON.stringify({ status, title, detail, at, folder, link, active, answer }))
+      return $.fs.write(file, JSON.stringify({ status, title, detail, at, folder, link, active, unsent }))
     })
     .catch(() => {})
 }
@@ -77,16 +76,19 @@ const hear = async ($: EngineInterface) => {
     const text = said.text.trim().slice(0, 5000)
     title = text.replace(/\s+/g, ' ').slice(0, 80)
     active = Date.now()
-    answer = ''
-    // Resolves as its own turn starts, so a turn already running is not taken for the reply.
-    const refuse = (why: string) => {
-      answer = `That was not sent. ${why}`
+    unsent = ''
+    const refuse = async (why: string) => {
+      // After a Stop, Claude Code takes nothing from a plugin until the person sends something.
+      const { isFilled } = await $.prompt.fill({ text, mode: 'append' }).catch(() => ({ isFilled: false }))
+      unsent = isFilled
+        ? 'Your words are in the message box. Press Enter to send them.'
+        : `That was not sent: ${why}. Type a message in the app first, then press Talk.`
       at = Date.now()
       save($)
     }
     void $.prompt.submit({ text, asUser: true }).then(
-      sent => (sent.drop === undefined ? void (isSpoken = said.isVoice === true) : refuse(sent.drop)),
-      () => refuse('Please try again.'),
+      sent => (sent.drop === undefined ? undefined : refuse(sent.drop)),
+      () => refuse('something went wrong'),
     )
   } finally {
     isHearing = false
@@ -170,8 +172,6 @@ export const register: Register = on => {
     if (!e.agentId) {
       outcome = e.reason === 'answer' ? 'ready' : e.reason === 'aborted' ? undefined : 'blocked'
       at = Date.now()
-      if (isSpoken) answer = e.reason === 'answer' ? e.answer.slice(0, 2000) || 'Done.' : 'That stopped before it finished.'
-      isSpoken = false
       save($)
     }
     return next(e)

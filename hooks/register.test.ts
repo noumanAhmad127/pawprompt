@@ -78,8 +78,10 @@ test('/pet <name> picks a pet by folder, and an unknown name lists them', async 
   expect(writes.pet).toBe('cat')
 })
 
-test('words said to the pet are submitted once, and only that turn is read out', async ($, on) => {
-  let saved = { answer: '', folder: '', link: '' }
+test('words said to the pet are submitted once, and are not lost when refused', async ($, on) => {
+  let saved = { unsent: '', folder: '', link: '' }
+  let isStopped = false
+  let box = ''
   let say: string | undefined
   const sent: string[] = []
   const clock = mock.clock(on)
@@ -105,33 +107,37 @@ test('words said to the pet are submitted once, and only that turn is read out',
     saved = JSON.parse(e.text)
     return { value: undefined }
   })
+  on('prompt.fill', (_, e) => {
+    box = e.text
+    return { isFilled: true }
+  })
   on('prompt.submit', (_, e) => {
+    if (isStopped) return { drop: 'the session was stopped' }
     sent.push(e.text)
     return { text: e.text }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
-  const end = { durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' as const }
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.settle()
   expect(saved.folder).toBe('shop')
   expect(saved.link).toBe('claude://claude.ai/epitaxy/local_a-1')
 
-  say = JSON.stringify({ text: 'too old', at: Date.now() - 120_000, isVoice: true })
+  say = JSON.stringify({ text: 'too old', at: Date.now() - 120_000 })
   await clock.advance(1000)
   expect(sent.length).toBe(0)
 
-  say = JSON.stringify({ text: ' hello there ', at: Date.now(), isVoice: true })
+  say = JSON.stringify({ text: ' hello there ', at: Date.now() })
   await clock.advance(3000)
   expect(sent.join()).toBe('hello there')
-  await $.turn.complete({ ...end, answer: 'Hi!' })
-  await clock.settle()
-  expect(saved.answer).toBe('Hi!')
-
-  say = JSON.stringify({ text: 'typed', at: Date.now(), isVoice: false })
+  expect(saved.unsent).toBe('')
+  // After a Stop, Claude Code refuses plugins until the person sends something: the words must not be lost.
+  isStopped = true
+  say = JSON.stringify({ text: 'carry on', at: Date.now() })
   await clock.advance(1000)
-  await $.turn.complete({ ...end, answer: 'Not for reading out' })
   await clock.settle()
-  expect(saved.answer).toBe('')
+  expect(sent.includes('carry on')).toBe(false)
+  expect(box).toBe('carry on')
+  expect(saved.unsent).toMatch(/message box/)
 })

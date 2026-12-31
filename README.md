@@ -29,15 +29,17 @@ You need Windows 10 or 11 and a recent Claude Code. It is tested on 2.1.358. Ver
 - **Shows each session's state.** A bubble says Running, Needs input, Ready or Blocked. Ready goes away after about 3 seconds.
 - **Opens a panel when you hover over it.** The panel lists your open sessions and has a button for a new one. It closes as soon as you move away.
 - **Opens the current session when you click it.** This works for sessions in the desktop app. For terminal sessions it brings the app forward.
-- **Listens when you press Talk.** Speak, then pause. Your words go to the session, and the pet reads the reply aloud and listens again.
+- **Listens when you press Talk.** Speak, then pause, or press **Send** to finish sooner. Your words go to the session as a message.
 
 Drag the pet to move it. Right-click it to choose another pet or hide it. `/pet` hides it or brings it back, and `/pet <name>` switches pets.
 
 ## Voice chat
 
-The first time you press **Talk**, the pet asks before it downloads about 200 MB: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and its small speech model. Both files are checked against fixed SHA-256 hashes before anything is unpacked.
+**Talk** opens a small box and starts Windows voice typing (Windows key + H) in it. Your words appear as you speak and are sent after a 2 second pause. Press Enter or **Send** to send sooner, or Esc to cancel. It needs an internet connection, and Windows may send your voice to Microsoft to recognize it.
 
-Speech is turned into text on your PC, and each recording is deleted straight after. Voice chat understands English only. Your words are sent as soon as they are recognized, without a chance to edit them.
+If you are offline, or Windows types nothing, the pet uses a backup that runs on your PC. The first time, it asks before it downloads about 200 MB: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and its small speech model. Both files are checked against fixed SHA-256 hashes before anything is unpacked. If you choose **No**, it uses the offline recognizer that comes with Windows, which gets more words wrong. The backup understands English only and deletes each recording straight after.
+
+After you stop Claude in the middle of a turn, Claude Code accepts nothing from a plugin until you send a message yourself. If you talk to the pet then, it puts your words in the message box, and you press Enter to send them.
 
 ## Add your own pet
 
@@ -73,7 +75,7 @@ To ship a pet with the plugin itself, see [pets/README.md](pets/README.md).
 
 ## Privacy
 
-The plugin keeps a small file for each open session in `%USERPROFILE%\.claude\pet-state`, with its title, folder name and state. The pet reads those files and nothing is sent anywhere. The only download is the voice setup, after you agree to it.
+The plugin keeps a small file for each open session in `%USERPROFILE%\.claude\pet-state`, with its title, folder name and state. The pet reads those files and sends them nowhere. What you say to it goes to Claude as a message, and to Microsoft if Windows voice typing uses its online service. The only download is the voice backup, after you agree to it.
 
 The pet window is a PowerShell script. It starts with the `RemoteSigned` execution policy for its own process, and your system's setting is not changed.
 

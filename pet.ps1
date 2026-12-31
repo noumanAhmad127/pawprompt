@@ -5,12 +5,15 @@ $mutex = New-Object Threading.Mutex($false, 'Local\claude-pet')
 # Waits a moment, as the last pet may still be closing. One that was killed leaves the lock to us.
 try { if (-not $mutex.WaitOne(2000)) { exit } } catch [Threading.AbandonedMutexException] {}
 
-Add-Type -AssemblyName PresentationFramework, System.Speech
+Add-Type -AssemblyName PresentationFramework
 Add-Type -Name Native -Namespace Pet -MemberDefinition @'
 [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
 [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
 [StructLayout(LayoutKind.Sequential)] public struct Spot { public int X; public int Y; }
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out Spot p);
+[DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
+// Windows + H, the only way to start Windows' voice typing. It types into the box that has the focus.
+public static void StartVoiceTyping() { keybd_event(0x5B, 0, 1, IntPtr.Zero); keybd_event(0x48, 0, 0, IntPtr.Zero); keybd_event(0x48, 0, 2, IntPtr.Zero); keybd_event(0x5B, 0, 3, IntPtr.Zero); }
 
 // The microphone Windows listens through: its name, and whether it is muted. Reads only.
 // Every slot before the ones used is listed in the order of mmdeviceapi.h and endpointvolume.h: a wrong slot calls something else.
@@ -49,10 +52,13 @@ public class Recorder {
   const int Piece = 3200, Pieces = 280; // 16,000 samples a second, 28 seconds at most: Whisper hears 30 at a time
   static readonly int Size = Marshal.SizeOf(typeof(Header));
   IntPtr h, headers, data; int next;
-  double floor = -50, loudest = -100; int spoken, quiet;
+  double[] recent = new double[30]; double loudest = -100; int spoken, quiet, run, heardFrom = -1; bool over;
   public readonly System.IO.MemoryStream Sound = new System.IO.MemoryStream();
-  public bool Heard { get { return spoken >= 4; } }
-  public bool Done { get { return next == Pieces || (Heard ? quiet >= 15 : next >= 100); } } // 1.5 s quiet after words, or 10 s without any
+  public int Spoken { get { return spoken; } }
+  public int Quiet { get { return quiet; } }
+  public bool Heard { get { return spoken >= 2; } }
+  public void Finish() { over = true; }
+  public bool Done { get { return over || next == Pieces || (Heard ? quiet >= 12 : next >= 100); } } // 1.2 s quiet after words, or 10 s without any
   public int Start() {
     Format f = new Format(); f.Tag = 1; f.Channels = 1; f.Rate = 16000; f.BytesPerSecond = 32000; f.Align = 2; f.Bits = 16;
     int error = waveInOpen(out h, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0);
@@ -73,13 +79,16 @@ public class Recorder {
       Add(b);
     }
   }
-  // Speech is what stands out from the room's noise and is not far below the voice so far, within what a quiet microphone gives.
+  // Speech is what stands out from the room, whose noise is the quietest moment of the last 3 seconds, and is not far below the voice so far.
   public void Add(byte[] b) {
     double sum = 0; for (int i = 0; i + 1 < b.Length; i += 2) { double v = BitConverter.ToInt16(b, i) / 32768.0; sum += v * v; }
     double level = 10 * Math.Log10(sum / Math.Max(1, b.Length / 2) + 1e-12);
-    floor = Math.Min(floor + 0.1, Math.Max(level, -75));
+    if (heardFrom < 0 && level > -80) heardFrom = next; // a microphone can give pure silence while it starts
+    if (heardFrom >= 0) recent[(next - heardFrom) % 30] = Math.Max(level, -75);
+    double floor = 0; for (int i = 0; i < Math.Min(30, next - heardFrom + 1) && heardFrom >= 0; i++) floor = Math.Min(floor, recent[i]);
     loudest = Math.Max(loudest - 0.3, level);
-    if (level > Math.Min(Math.Max(floor + 12, loudest - 20), -40)) { spoken++; quiet = 0; } else quiet++;
+    // Going on talking soon undoes the quiet so far. A key or a click hardly does.
+    if (level > Math.Max(floor + 8, loudest - 20)) { if (++run > 1) { spoken++; quiet = Math.Max(0, quiet - 4); } } else { run = 0; quiet++; }
     Sound.Write(b, 0, b.Length); next++;
   }
   public void Stop() {
@@ -298,7 +307,7 @@ function Read-Sessions {
     if ($state -in 'ready', 'blocked' -and $script:seen[$f.Name] -eq $s.at) { $state = 'idle' }
     # The pet cheers a finished turn for about 3 seconds. The panel goes on saying Ready until it is opened.
     $shown = if ($state -eq 'ready' -and [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $s.at -gt 2600) { 'idle' } else { $state }
-    $live += [pscustomobject]@{ file = $f.Name; state = $state; shown = $shown; title = $(if ($s.title) { $s.title } elseif ($s.folder) { $s.folder } else { 'New session' }); detail = $s.detail; at = $s.at; folder = $s.folder; link = $s.link; active = $s.active; answer = $s.answer; rank = $looks[$shown].rank }
+    $live += [pscustomobject]@{ file = $f.Name; state = $state; shown = $shown; title = $(if ($s.title) { $s.title } elseif ($s.folder) { $s.folder } else { 'New session' }); detail = $s.detail; at = $s.at; folder = $s.folder; link = $s.link; active = $s.active; unsent = $s.unsent; rank = $looks[$shown].rank }
   }
   $script:live = @($live | Sort-Object active -Descending)
   Update-Panel
@@ -359,6 +368,7 @@ function Read-Sessions {
     <StackPanel>
       <ScrollViewer MaxHeight="104" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="List"/></ScrollViewer>
       <TextBlock x:Name="Note" Foreground="#FFC3C8E6" FontSize="11" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="31" Margin="9,3,9,2" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+      <TextBox x:Name="Box" Visibility="Collapsed" Margin="4,4,4,1" Padding="5,4" MaxHeight="90" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#FF2A3160" Foreground="#FFF3F4FC" CaretBrush="#FFF3F4FC" BorderBrush="#FF8890C8" AutomationProperties.Name="Your message"/>
       <DockPanel Margin="0,5,0,0">
         <Button x:Name="Mic" Background="#FFF58430" Foreground="#FF1B2145" AutomationProperties.Name="Start voice chat">
           <StackPanel Orientation="Horizontal"><TextBlock x:Name="MicIcon" Text="&#xE720;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock x:Name="MicText" Text="Talk" FontWeight="SemiBold"/></StackPanel>
@@ -373,7 +383,7 @@ function Read-Sessions {
 '@
 $panel = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $xaml))
 $panel.Add_SourceInitialized($everywhere)
-$pNew, $pList, $pMic, $pMicIcon, $pMicText, $pNote = 'New', 'List', 'Mic', 'MicIcon', 'MicText', 'Note' | ForEach-Object { $panel.FindName($_) }
+$pNew, $pList, $pMic, $pMicIcon, $pMicText, $pNote, $pBox = 'New', 'List', 'Mic', 'MicIcon', 'MicText', 'Note', 'Box' | ForEach-Object { $panel.FindName($_) }
 $script:chosen = $null  # the session last opened or talked to from here
 $script:chosenAt = 0
 $script:drawn = ''
@@ -462,32 +472,34 @@ function Test-Hover {
 }
 $watch = New-Object Windows.Threading.DispatcherTimer ([Windows.Threading.DispatcherPriority]::Input)
 $watch.Interval = [TimeSpan]::FromMilliseconds(30)
-$watch.Add_Tick({ if (-not (Test-Hover)) { Hide-Panel } })
+$watch.Add_Tick({ if ($script:voice -ne 'type' -and -not (Test-Hover)) { Hide-Panel } }) # shutting it would end the typing
 $panel.Add_SizeChanged({ if ($panel.Left -gt -9999) { Move-Panel } })
-$panel.Add_KeyDown({ if ($_.Key -eq 'Escape') { $script:rest = $true; Hide-Panel } })
+$panel.Add_KeyDown({ if ($_.Key -eq 'Escape') { if ($script:voice -eq 'type') { Stop-Voice '' }; $script:rest = $true; Hide-Panel } })
 $pNew.Add_Click({ Open-Link 'claude://code/new' })
 
 function Send-Text($text) {
   $script:sentAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   $path = "$dir\$($script:chosen -replace 'json$', 'say')"
   # Written whole, then moved into place: the session must not read half of it. No BOM, which JSON refuses.
-  [IO.File]::WriteAllText("$path.part", (@{ text = $text; at = $script:sentAt; isVoice = $true } | ConvertTo-Json))
+  [IO.File]::WriteAllText("$path.part", (@{ text = $text; at = $script:sentAt } | ConvertTo-Json))
   Move-Item -LiteralPath "$path.part" $path -Force
 }
 
-# ---------- voice chat: listen, send, wait, read the reply out, listen again ----------
-$voiceLines = @{ setup = 'Downloading voice chat (200 MB)...'; listen = ''; think = 'Working out what you said...'; wait = 'Claude is working...'; speak = 'Speaking...' }
+# ---------- talking to a session: listen, send ----------
+$voiceLines = @{ setup = 'Downloading voice chat (200 MB)...'; type = 'Speak now. It sends when you pause.'; listen = ''; think = 'Working out what you said...'; wait = 'Sent to Claude.' }
 $script:voice = $null   # one of the keys above, or none
 $script:recorder = $null
 $script:whisper = $null # the program turning the recording into words
+$script:plain = $false  # use the recognizer that comes with Windows, which is less accurate
 $script:setup = $null   # the one-time download of that program
+$script:caught = 0       # how much speech that program was given
 $script:words = $null   # what it writes
 $script:heard = ''      # what was last said to the pet
-$script:said = $null    # what is being read out
-$script:asked = $false
-$script:heardAny = $false # whether this chat has caught any words
-$speaker = New-Object System.Speech.Synthesis.SpeechSynthesizer
-# Speech to text runs on this PC (whisper.cpp), so nothing said leaves it.
+$script:backup = $false   # that gave nothing last time, so the next chat uses the speech to text below
+$script:typedAt = Get-Date # when the box last changed
+$script:called = $false   # whether voice typing was started
+$script:away = 0          # for how many looks in a row the box was without the focus
+# The backup runs on this PC (whisper.cpp), so nothing said to it leaves it.
 $voiceHome = "$env:USERPROFILE\.claude\pet-voice"
 $recording = "$dir\voice.wav"
 
@@ -497,12 +509,19 @@ function Set-Voice($step) {
   $pMicIcon.Text = [string][char]$(if ($step) { 0xE71A } else { 0xE720 })
   [Windows.Automation.AutomationProperties]::SetName($pMic, $(if ($step) { 'Stop voice chat' } else { 'Start voice chat' }))
   Set-Note $(if ($step) { $voiceLines[$step] })
+  $pBox.Visibility = if ($step -eq 'type') { 'Visible' } else { 'Collapsed' }
+}
+function Show-Send {
+  if ($pMicText.Text -eq 'Send') { return }
+  $pMicText.Text = 'Send'; $pMicIcon.Text = [string][char]0xE724; [Windows.Automation.AutomationProperties]::SetName($pMic, 'Send what you said')
+}
+function Stop-Words {
+  if ($script:whisper) { try { $script:whisper.Kill(); [void]$script:whisper.WaitForExit(500) } catch {}; $script:whisper = $null }
 }
 function Stop-Voice($why) {
-  $speaker.SpeakAsyncCancelAll()
   if ($script:recorder) { $script:recorder.Stop(); $script:recorder = $null } # switches the microphone off
   if ($script:setup) { try { $script:setup.Kill() } catch {}; $script:setup = $null }
-  if ($script:whisper) { try { $script:whisper.Kill() } catch {}; $script:whisper = $null }
+  Stop-Words
   Remove-Item $recording -ErrorAction SilentlyContinue
   $script:heard = ''
   Set-Voice $null
@@ -522,8 +541,10 @@ function Test-Mic {
 }
 # Asks first, as it downloads a program and runs it from then on.
 function Start-Setup {
-  $ask = "Voice chat turns speech into text on this PC. It needs a one-time download of about 200 MB:`n`n- whisper.cpp, from github.com/ggml-org`n- its small speech model, from huggingface.co`n`nDownload it now?"
-  if ([string][Windows.MessageBox]::Show($ask, 'Set up voice chat', 'YesNo', 'Question') -ne 'Yes') { return }
+  $ask = "Voice chat turns speech into text on this PC. It needs a one-time download of about 200 MB:`n`n- whisper.cpp, from github.com/ggml-org`n- its small speech model, from huggingface.co`n`nYes: download it now.`nNo: use the speech recognizer that comes with Windows. It needs no download, but gets more words wrong."
+  $pick = [string][Windows.MessageBox]::Show($ask, 'Set up voice chat', 'YesNoCancel', 'Question')
+  if ($pick -eq 'No') { $script:plain = $true; Start-Chat }
+  if ($pick -ne 'Yes') { return }
   $script:setup = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList ('-NoProfile -ExecutionPolicy RemoteSigned -File "{0}" "{1}"' -f "$PSScriptRoot\setup-voice.ps1", $voiceHome)
   $null = $script:setup.Handle # keeps the exit code readable
   Set-Voice 'setup'
@@ -544,26 +565,35 @@ function Start-Whisper($sound) {
     $file.Write(16); $file.Write([int16]1); $file.Write([int16]1); $file.Write(16000); $file.Write(32000); $file.Write([int16]2); $file.Write([int16]16)
     $file.Write([Text.Encoding]::ASCII.GetBytes('data')); $file.Write([int]$sound.Length); $file.Write($sound)
   } finally { $file.Close() }
+  Start-Words $sound.Length
+}
+function Start-Words($bytes) {
   # Looking at only as much time as was recorded makes short messages quicker. 1500 is all 30 seconds.
-  $span = [Math]::Min(1500, [Math]::Max(512, [int][Math]::Ceiling(($sound.Length / 32000 + 2) * 50 / 64) * 64))
+  $span = [Math]::Min(1500, [Math]::Max(512, [int][Math]::Ceiling(($bytes / 32000 + 2) * 50 / 64) * 64))
   # shortcut: English only, as guessing the language takes over twice as long; give -l another code for more
-  $how = New-Object Diagnostics.ProcessStartInfo "$voiceHome\bin\whisper-cli.exe", "-m `"$voiceHome\model.bin`" -f `"$recording`" -l en -t 4 -ac $span -bs 1 -bo 1 -nt -np -sns"
+  $how = New-Object Diagnostics.ProcessStartInfo "$voiceHome\bin\whisper-cli.exe", "-m `"$voiceHome\model.bin`" -f `"$recording`" -l en -t $([Math]::Min(6, [Environment]::ProcessorCount)) -ac $span -bs 1 -bo 1 -nt -np -sns"
+  if ($script:plain) { $how = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', "-NoProfile -ExecutionPolicy RemoteSigned -File `"$PSScriptRoot\windows-speech.ps1`" `"$recording`"" }
   $how.UseShellExecute = $false; $how.CreateNoWindow = $true; $how.RedirectStandardOutput = $true; $how.StandardOutputEncoding = [Text.Encoding]::UTF8
-  $script:whisper = [Diagnostics.Process]::Start($how)
+  try { $script:whisper = [Diagnostics.Process]::Start($how) }
+  catch { if ($script:plain) { throw }; $script:plain = $true; Start-Words $bytes; return } # missing or blocked
   $script:words = $script:whisper.StandardOutput.ReadToEndAsync()
-  Set-Voice 'think'
 }
-# Replies are written to be read: drop what makes no sense aloud, and keep it short.
-function Get-Spoken($text) {
-  $t = $text -replace '(?s)```.*?(```|$)', ' (code is in the app) ' -replace '\[([^\]]+)\]\([^)]*\)', '$1' -replace 'https?://\S+', 'a link' -replace '(?m)^\s*\|.*$', '' -replace '(?m)^\s*([-*+]|#+|>)\s+', '' -replace '[*_`#]', ''
-  $t = ($t -replace '\s+', ' ').Trim()
-  if ($t.Length -gt 600) {
-    $cut = $t.Substring(0, 600)
-    $end = $cut.LastIndexOfAny('.!?'.ToCharArray())
-    $t = $(if ($end -gt 200) { $cut.Substring(0, $end + 1) } else { $cut }) + ' The rest is in the app.'
-  }
-  $t
+function Send-Heard($text) {
+  Send-Text $text
+  Set-Voice 'wait'
+  $script:heard = "You: $text"
+  Set-Note $script:heard
 }
+function Start-Typing {
+  Select-Session (Get-Target).file
+  if (-not (Test-Mic)) { return }
+  $script:called = $false; $script:away = 0
+  $pBox.Text = ''
+  Set-Voice 'type'
+  [void]$panel.Activate(); [void]$pBox.Focus()
+  $script:typedAt = Get-Date
+}
+function Test-Box { $pBox.IsKeyboardFocused } # only true while the panel is the window in use
 function Step-Voice {
   if (-not $script:voice) { return }
   if ($script:voice -eq 'setup') {
@@ -571,60 +601,80 @@ function Step-Voice {
     $fault = $script:setup.ExitCode
     $script:setup = $null
     if ($fault) { Stop-Voice 'The download failed. Check the internet and press Talk.' }
-    else { Stop-Voice 'Press Talk and speak.'; $script:notice.head = 'Voice chat is ready' }
+    else { Stop-Voice 'Press Talk and speak.'; $script:backup = $true; $script:notice.head = 'Voice chat is ready' }
     return
   }
   $s = $script:live | Where-Object file -eq $script:chosen | Select-Object -First 1
   if (-not $s) { Stop-Voice 'That session closed.'; return }
   switch ($script:voice) {
+    'type' {
+      $still = ((Get-Date) - $script:typedAt).TotalSeconds
+      if (-not $script:called) {
+        if (Test-Box) { $script:called = $true; $script:typedAt = Get-Date; [Pet.Native]::StartVoiceTyping() }
+        elseif ($still -gt 1) { Start-Backup } # Windows would not give the box the focus
+        return
+      }
+      $script:away = if (Test-Box) { 0 } else { $script:away + 1 }
+      $text = $pBox.Text.Trim()
+      if ($text) { if ($still -gt 2 -or $script:away -gt 4) { Send-Heard $text } }
+      elseif ($script:away -gt 4) { Stop-Voice 'You moved to another window. Press Talk to try again.' }
+      elseif ($still -gt 12) { $script:backup = $true; Stop-Voice 'Windows typed nothing. Press Talk again to use the backup.' }
+    }
     'listen' {
-      $script:recorder.Read()
-      if (-not $script:recorder.Done) { return }
-      $script:recorder.Stop()
-      if ($script:recorder.Heard) { Start-Whisper $script:recorder.Sound.ToArray() }
-      elseif ($script:heardAny) { Stop-Voice 'You went quiet. Press Talk to go on.' }
+      $r = $script:recorder
+      $r.Read()
+      if ($r.Heard) {
+        Show-Send
+        # Half a second of quiet is often the end: start on the words now, and start over if more follow.
+        if ($r.Spoken -ne $script:caught) { Stop-Words }
+        if (-not $script:whisper -and ($r.Quiet -ge 5 -or $r.Done)) { $script:caught = $r.Spoken; Start-Whisper $r.Sound.ToArray() }
+      }
+      if (-not $r.Done) { return }
+      $r.Stop()
+      if ($r.Heard) { Set-Voice 'think' }
       else { Stop-Voice "No sound came through $($script:mic). If you use another one, pick it under Input."; Start-Process 'ms-settings:sound' }
     }
     'think' {
       if (-not $script:words.IsCompleted -or -not $script:whisper.WaitForExit(0)) { return }
       $fault = $script:whisper.ExitCode
       $script:whisper = $null
+      if ($fault -and -not $script:plain) { $script:plain = $true; Start-Words 0; return } # Windows gets a try at the same words
       Remove-Item $recording -ErrorAction SilentlyContinue
       if ($fault) { Stop-Voice "Speech to text failed (error $fault)."; return }
       # It names sounds that are not speech in brackets, such as [BLANK_AUDIO].
       $heard = ($script:words.Result -replace '\[[^\]]*\]|\([^)]*\)', '' -replace '\s+', ' ').Trim()
       if ($heard -notmatch '\w') { Stop-Voice 'I heard sound but no words. Press Talk to try again.'; return }
-      $script:heardAny = $true
-      Send-Text $heard
-      $script:asked = $false
-      Set-Voice 'wait'
-      $script:heard = "You: $heard"
-      Set-Note $script:heard
+      Send-Heard $heard
     }
+    # Claude Code can still refuse the words, which shows within a second or two.
     'wait' {
-      if ($s.answer -and $s.at -ge $script:sentAt) {
-        $script:said = $speaker.SpeakAsync((Get-Spoken $s.answer))
-        Set-Voice 'speak'
-        Set-Note $s.answer
-      }
-      elseif ($s.state -eq 'needs' -and -not $script:asked) { $script:asked = $true; [void]$speaker.SpeakAsync('Claude needs your input. Please check the app.') }
-      elseif ($s.state -ne 'needs') { $script:asked = $false }
+      if ($s.unsent -and $s.at -ge $script:sentAt) { Stop-Voice $s.unsent; $script:notice.head = 'Not sent yet' }
+      elseif ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $script:sentAt -gt 4000) { Stop-Voice '' }
     }
-    'speak' { if ($script:said.IsCompleted) { Start-Listening } }
   }
+}
+$pBox.Add_TextChanged({ $script:typedAt = Get-Date; if ($script:voice -eq 'type' -and $pBox.Text.Trim()) { Show-Send } })
+$pBox.Add_PreviewKeyDown({ if ($_.Key -eq 'Return') { $_.Handled = $true; if ($pBox.Text.Trim()) { Send-Heard $pBox.Text.Trim() } } })
+function Start-Backup {
+  $script:backup = $false
+  Set-Voice $null
+  if (-not $script:plain -and -not (Test-Path "$voiceHome\model.bin")) { Start-Setup } else { Start-Chat }
+}
+function Start-Chat {
+  Select-Session (Get-Target).file
+  try { if (Test-Mic) { Start-Listening } } catch { Stop-Voice 'Voice chat could not start. Try again.' }
 }
 $script:pressed = Get-Date 0
 $pMic.Add_Click({
   # A double-click must not start the chat and stop it again.
   if (((Get-Date) - $script:pressed).TotalMilliseconds -lt 700) { return }
   $script:pressed = Get-Date
-  if ($script:voice) { Stop-Voice '' }
-  else {
-    if (-not (Test-Path "$voiceHome\model.bin")) { Start-Setup; return }
-    $script:heardAny = $false
-    Select-Session (Get-Target).file
-    try { if (Test-Mic) { Start-Listening } } catch { Stop-Voice 'Voice chat could not start. Try again.' }
-  }
+  if ($script:voice -eq 'listen' -and $script:recorder.Heard) { $script:recorder.Finish() }
+  elseif ($script:voice -eq 'type' -and $pBox.Text.Trim()) { Send-Heard $pBox.Text.Trim() }
+  elseif ($script:voice) { Stop-Voice '' }
+  # Windows' voice typing is quick but needs the internet.
+  elseif ($script:backup -or -not [Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable()) { Start-Backup }
+  else { try { Start-Typing } catch { Stop-Voice 'Voice chat could not start. Try again.' } }
 })
 
 function Update-Pose {
