@@ -1,0 +1,135 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+test('the pet file follows the session: running, needs, ready, blocked', async ($, on) => {
+  let saved = { status: '', title: '' }
+  const clock = mock.clock(on)
+  on('command.register', () => ({ value: { command: 'pet' } }))
+  on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' } }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: 'C:/work/shop' }))
+  on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:/T' : undefined }))
+  on('fs.stat', () => ({ deny: 'missing' }))
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('fs.write', (_, e) => {
+    saved = JSON.parse(e.text)
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.state', (_, e) => ({ status: e.status }))
+  on('turn.complete', () => ({ text: '' }))
+
+  const end = { answer: '', durationMs: 1, isAborted: false, turnId: 't' }
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.session.state({ status: 'busy' })
+  await clock.settle()
+  expect(saved.status).toBe('running')
+
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await clock.settle()
+  expect(saved.status).toBe('needs')
+
+  await $.turn.complete({ ...end, reason: 'answer' })
+  await $.session.state({ status: 'idle' })
+  await clock.settle()
+  expect(saved.status).toBe('ready')
+
+  await $.turn.complete({ ...end, reason: 'error' })
+  await clock.settle()
+  expect(saved.status).toBe('blocked')
+})
+
+test('/pet <name> picks a pet by folder, and an unknown name lists them', async ($, on) => {
+  const writes: Record<string, string> = {}
+  mock.clock(on)
+  on('command.register', () => ({ value: { command: 'pet' } }))
+  on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' } }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: 'C:/work/shop' }))
+  on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:/H' : undefined }))
+  on('fs.stat', () => ({ deny: 'missing' }))
+  on('fs.list', (_, e) =>
+    e.path.includes('.codex')
+      ? { value: [{ name: 'Robo', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }] }
+      : { deny: 'missing' },
+  )
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('fs.write', (_, e) => {
+    writes[e.path.split(/[\\/]/).pop() ?? ''] = e.text
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const run = (args: string) =>
+    $.command.run({ command: 'pet', args } as Parameters<typeof $.command.run>[0])
+
+  expect((await run('../nope')).text).toMatch(/You have: cat, Robo/)
+  expect(writes.pet).toBe(undefined)
+  await run('robo')
+  expect(writes.pet).toBe('C:\\H\\.codex\\pets\\Robo')
+  await run('cat')
+  expect(writes.pet).toBe('cat')
+})
+
+test('words said to the pet are submitted once, and only that turn is read out', async ($, on) => {
+  let saved = { answer: '', folder: '', link: '' }
+  let say: string | undefined
+  const sent: string[] = []
+  const clock = mock.clock(on)
+  on('command.register', () => ({ value: { command: 'pet' } }))
+  on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' } }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: 'C:/work/shop' }))
+  on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:/H' : e.name === 'CLAUDE_CODE_HOST_SESSION_ID' ? 'local_a-1' : undefined }))
+  on('fs.stat', (_, e) =>
+    e.path.endsWith('.say') && say !== undefined
+      ? { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false } }
+      : { deny: 'missing' },
+  )
+  on('fs.read', () => ({ value: say ?? '' }))
+  on('fs.remove', () => {
+    say = undefined
+    return { value: undefined }
+  })
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('fs.write', (_, e) => {
+    saved = JSON.parse(e.text)
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+    return { text: e.text }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.complete', () => ({ text: '' }))
+  const end = { durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' as const }
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  expect(saved.folder).toBe('shop')
+  expect(saved.link).toBe('claude://claude.ai/epitaxy/local_a-1')
+
+  say = JSON.stringify({ text: 'too old', at: Date.now() - 120_000, isVoice: true })
+  await clock.advance(1000)
+  expect(sent.length).toBe(0)
+
+  say = JSON.stringify({ text: ' hello there ', at: Date.now(), isVoice: true })
+  await clock.advance(3000)
+  expect(sent.join()).toBe('hello there')
+  await $.turn.complete({ ...end, answer: 'Hi!' })
+  await clock.settle()
+  expect(saved.answer).toBe('Hi!')
+
+  say = JSON.stringify({ text: 'typed', at: Date.now(), isVoice: false })
+  await clock.advance(1000)
+  await $.turn.complete({ ...end, answer: 'Not for reading out' })
+  await clock.settle()
+  expect(saved.answer).toBe('')
+})

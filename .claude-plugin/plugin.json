@@ -1,0 +1,10 @@
+{
+  "name": "pawprompt",
+  "version": "1.0.0",
+  "description": "A desktop pet for Claude Code on Windows. It shows what Claude is doing, opens your sessions, and lets you talk to them.",
+  "author": { "name": "Nouman Ahmad", "url": "https://github.com/noumanAhmad127" },
+  "homepage": "https://github.com/noumanAhmad127/pawprompt",
+  "repository": "https://github.com/noumanAhmad127/pawprompt",
+  "license": "MIT",
+  "keywords": ["pet", "desktop", "voice", "windows"]
+}

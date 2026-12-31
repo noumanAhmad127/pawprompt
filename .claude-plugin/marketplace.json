@@ -1,0 +1,11 @@
+{
+  "name": "pawprompt",
+  "owner": { "name": "Nouman Ahmad" },
+  "plugins": [
+    {
+      "name": "pawprompt",
+      "source": "./",
+      "description": "A desktop pet for Claude Code on Windows. It shows what Claude is doing, opens your sessions, and lets you talk to them."
+    }
+  ]
+}
