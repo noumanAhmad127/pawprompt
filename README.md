@@ -24,6 +24,14 @@ The pet appears when your next session starts.
 
 You need Windows 10 or 11 and a recent Claude Code. It is tested on 2.1.358. Version 2.1.330 is too old to load it, so run `claude update` if the pet does not appear.
 
+## Update
+
+```
+claude plugin update pawprompt@pawprompt
+```
+
+Restart Claude Code. Then right-click the pet, choose **Hide**, and type `/pet` to bring it back. Until you do, the pet on your screen is still the old version.
+
 ## What it does
 
 - **Shows each session's state.** A bubble says Running, Needs input, Ready or Blocked. Ready goes away after about 3 seconds.
