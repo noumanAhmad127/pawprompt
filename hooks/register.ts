@@ -44,12 +44,12 @@ const isHidden = ($: EngineInterface) =>
     () => false,
   )
 
-// A folder under either root is a pet, named by the folder as in Codex.
+// A folder under any root is a pet, named by the folder as in Codex. The last root ships with the plugin.
 const findPets = async ($: EngineInterface) => {
   const home = await $.env.get('USERPROFILE')
   const codex = (await $.env.get('CODEX_HOME')) || `${home}/.codex`
   const pets = [{ name: 'cat', choice: 'cat' }]
-  for (const root of [`${home}/.claude/pets`, `${codex}/pets`]) {
+  for (const root of [`${home}/.claude/pets`, `${codex}/pets`, `${$.plugin.root}/pets`]) {
     for (const entry of await $.fs.list(root).catch(() => [])) {
       if (entry.kind !== 'dir') continue
       pets.push({ name: entry.name, choice: `${root}/${entry.name}`.replaceAll('/', '\\') })

@@ -69,6 +69,8 @@ The sheet is a transparent PNG or WebP of 1536 x 1872 pixels: 8 columns and 9 ro
 
 Leave the unused cells of a row empty. Only use artwork you made or have permission to use.
 
+To ship a pet with the plugin itself, see [pets/README.md](pets/README.md).
+
 ## Privacy
 
 The plugin keeps a small file for each open session in `%USERPROFILE%\.claude\pet-state`, with its title, folder name and state. The pet reads those files and nothing is sent anywhere. The only download is the voice setup, after you agree to it.

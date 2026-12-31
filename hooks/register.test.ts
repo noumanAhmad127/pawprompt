@@ -53,7 +53,9 @@ test('/pet <name> picks a pet by folder, and an unknown name lists them', async 
   on('fs.list', (_, e) =>
     e.path.includes('.codex')
       ? { value: [{ name: 'Robo', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }] }
-      : { deny: 'missing' },
+      : /[\\/]pets$/.test(e.path) && !/^C:[\\/]H[\\/]/.test(e.path)
+        ? { value: [{ name: 'Shipped', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }] }
+        : { deny: 'missing' },
   )
   on('process.run', () => ({
     value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -68,7 +70,7 @@ test('/pet <name> picks a pet by folder, and an unknown name lists them', async 
   const run = (args: string) =>
     $.command.run({ command: 'pet', args } as Parameters<typeof $.command.run>[0])
 
-  expect((await run('../nope')).text).toMatch(/You have: cat, Robo/)
+  expect((await run('../nope')).text).toMatch(/You have: cat, Robo, Shipped/)
   expect(writes.pet).toBe(undefined)
   await run('robo')
   expect(writes.pet).toBe('C:\\H\\.codex\\pets\\Robo')

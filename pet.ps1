@@ -249,6 +249,11 @@ function Read-Choice {
   if (Test-Path "$dir\pet") {
     try { $want = (Get-Content "$dir\pet" -Raw -Encoding UTF8).Trim() } catch { return } # mid-write
   }
+  # An update moves the plugin to a new folder, and the pets it ships with move along.
+  if ($want -ne 'cat' -and -not (Test-Path -LiteralPath $want)) {
+    $moved = "$PSScriptRoot\pets\$(Split-Path $want -Leaf)"
+    if (Test-Path -LiteralPath $moved) { $want = $moved }
+  }
   if ($want -ne $script:pet) { Set-Pet $want }
 }
 
@@ -711,7 +716,7 @@ function Update-Menu {
   $win.ContextMenu.Items.Clear()
   $choose = { $this.Tag | Set-Content "$dir\pet" -Encoding UTF8; Read-Choice; Update-Pose }
   Add-MenuItem 'Cat' $choose 'cat'
-  foreach ($json in Get-ChildItem "$ownPets\*\pet.json", "$codexHome\pets\*\pet.json" -ErrorAction SilentlyContinue) {
+  foreach ($json in Get-ChildItem "$ownPets\*\pet.json", "$codexHome\pets\*\pet.json", "$PSScriptRoot\pets\*\pet.json" -ErrorAction SilentlyContinue) {
     $name = try { (Get-Content -LiteralPath $json.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).displayName } catch {}
     if (-not $name) { $name = $json.Directory.Name }
     Add-MenuItem $name $choose $json.Directory.FullName
