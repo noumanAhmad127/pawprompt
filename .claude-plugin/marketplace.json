@@ -1,11 +1,12 @@
 {
   "name": "pawprompt",
   "owner": { "name": "Nouman Ahmad" },
+  "description": "Pawprompt, a pixel desktop pet for Claude Code on Windows.",
   "plugins": [
     {
       "name": "pawprompt",
       "source": "./",
-      "description": "A desktop pet for Claude Code on Windows. It shows what Claude is doing, opens your sessions, and lets you talk to them."
+      "description": "A pixel desktop pet for Claude Code on Windows. It shows what Claude is doing, opens your sessions, and lets you talk to them."
     }
   ]
 }

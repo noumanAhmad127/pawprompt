@@ -1,8 +1,10 @@
-# Pawprompt
+# Pawprompt: a desktop pet for Claude Code on Windows
 
-A desktop pet for [Claude Code](https://code.claude.com) on Windows. It sits on top of your other windows, shows what Claude is doing, and lets you talk to your sessions.
+![Four pixel pets, the purple cat, Miso, Kibo and Moss, taking turns to show a session that is running, needs input, is ready or is blocked](assets/demo.gif)
 
-![The pet showing a running session, and the panel that opens when you hover over it](assets/preview.png)
+Pawprompt is a free, open source [Claude Code](https://code.claude.com) plugin that puts an animated pixel pet on your Windows desktop. It stays on top of your other windows and shows when Claude is working, needs your input or has finished. Click it to open the session, or press **Talk** and tell Claude what to do by voice.
+
+You have one pet on screen at a time. Choose from four, or [add your own](#add-your-own-pet).
 
 ## Install
 
@@ -34,6 +36,8 @@ Restart Claude Code. Then right-click the pet, choose **Hide**, and type `/pet` 
 
 ## What it does
 
+![The pet showing a running session, and the panel that opens when you hover over it](assets/preview.png)
+
 - **Shows each session's state.** A bubble says Running, Needs input, Ready or Blocked. Ready goes away after about 3 seconds.
 - **Opens a panel when you hover over it.** The panel lists your open sessions and has a button for a new one. It closes as soon as you move away.
 - **Opens the current session when you click it.** This works for sessions in the desktop app. For terminal sessions it brings the app forward.
@@ -41,17 +45,18 @@ Restart Claude Code. Then right-click the pet, choose **Hide**, and type `/pet` 
 
 Drag the pet to move it. Right-click it to choose another pet or hide it. `/pet` hides it or brings it back, and `/pet <name>` switches pets.
 
-## Choose a pet
+## Choose a pixel pet
 
-![Miso, Kibo and Moss](assets/pets.png)
+![The purple cat, Miso, Kibo and Moss](assets/pets.png)
 
-The purple cat is there from the start. Right-click it to switch, or type `/pet miso`, `/pet kibo` or `/pet moss`. `/pet cat` brings the cat back.
+Right-click the pet to switch, or type `/pet` and a name, such as `/pet miso`.
 
+- **Cat** is the original, and the one you start with.
 - **Miso** is a cat who lives in a noodle bowl.
 - **Kibo** is a robot fox who delivers letters by comet.
 - **Moss** is a frog in a mushroom cap, with a firefly for company.
 
-## Voice chat
+## Talk to Claude Code by voice
 
 **Talk** opens a small box and starts Windows voice typing (Windows key + H) in it. Your words appear as you speak and are sent after a 2 second pause. Press Enter or **Send** to send sooner, or Esc to cancel. It needs an internet connection, and Windows may send your voice to Microsoft to recognize it.
 
